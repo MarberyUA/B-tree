@@ -1,0 +1,67 @@
+import com.github.gradle.node.npm.task.NpmTask
+import org.teavm.gradle.api.JSModuleType
+
+plugins {
+    id 'java'
+    id 'org.teavm' version '0.17.1'
+    id 'com.github.node-gradle.node' version '7.1.0'
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation project(':')
+    implementation teavm.libs.jsoApis
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+// Java -> JavaScript: the B-tree logic that runs in the browser
+teavm {
+    all {
+        mainClass = 'com.practice.web.BTreeWeb'
+    }
+    js {
+        moduleType = JSModuleType.ES2015
+        targetFileName = 'btree.js'
+        obfuscated = true
+    }
+}
+
+// TypeScript -> JavaScript: the visualizer UI. Node.js is downloaded by Gradle, no local install needed.
+node {
+    download = true
+    version = '26.15.1'
+    nodeProjectDir = file('ui')
+}
+
+def tsOutput = layout.buildDirectory.dir('ui')
+
+tasks.register('compileTypeScript', NpmTask) {
+    description = 'Compiles the visualizer UI from TypeScript.'
+    dependsOn tasks.named('npmInstall')
+    args = ['run', 'build']
+    inputs.dir('ui/src')
+    inputs.file('ui/tsconfig.json')
+    inputs.file('ui/package.json')
+    outputs.dir(tsOutput)
+}
+
+// Everything the browser needs, ready to serve or publish to GitHub Pages
+tasks.register('assembleSite', Sync) {
+    description = 'Assembles the static visualizer site into build/site.'
+    group = 'build'
+    dependsOn tasks.named('generateJavaScript'), tasks.named('compileTypeScript')
+    from('ui/static')
+    from(tsOutput)
+    from(layout.buildDirectory.dir('generated/teavm/js'))
+    into(layout.buildDirectory.dir('site'))
+}
+
+tasks.named('build') {
+    dependsOn tasks.named('assembleSite')
+}

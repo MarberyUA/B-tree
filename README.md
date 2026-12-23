@@ -3,6 +3,10 @@
 A B-tree written from scratch in Java: insert, search and delete, with a console
 printer that draws the tree and tests that check every B-tree rule after each operation.
 
+**[▶ Try the interactive visualizer](https://marberyua.github.io/B-tree/)**: insert, delete
+and search keys and watch every split, borrow and merge step by step. It runs the same Java
+B-tree, compiled to JavaScript with [TeaVM](https://teavm.org).
+
 ```
                              [8]
           ┌───────────────────┴───────────────────┐
@@ -123,28 +127,78 @@ System.out.println(tree);          // draws the tree
 
 Duplicate keys are ignored, and `null` keys are rejected.
 
+To follow what the tree does, register a listener. It receives every step (visit, split,
+borrow, merge, ...) right after it happens:
+
+```java
+BTree tree = new BTree(2);
+tree.add(1);
+tree.add(2);
+tree.add(3);                       // the root [1, 2, 3] is now full
+
+tree.setListener((type, key, nodeIds) -> System.out.println(type + " " + key));
+tree.add(4);                       // NEW_ROOT 4, SPLIT 2, VISIT 4, VISIT 4, INSERT 4
+```
+
+## Visualizer
+
+The [visualizer](https://marberyua.github.io/B-tree/) shows each operation as an animation:
+the nodes visited, splits, borrows, merges and root changes, with a step log and a
+step-by-step mode.
+
+There is no server. The Java B-tree itself runs in the browser:
+
+```
+  BTree.java ──► BTreeWeb.java ──── TeaVM ────► btree.js ◄──── app.ts (TypeScript UI)
+  (algorithm,    (records each step              (ES module)     draws the tree as SVG and
+   emits steps)   + tree snapshot as JSON)                       animates from step to step
+```
+
+1. `BTree` reports every step to a `BTreeListener`.
+2. `BTreeWeb` (in `web/`) records the steps, each with a snapshot of the tree, and returns them as JSON.
+3. TeaVM compiles `BTreeWeb` and the B-tree into `btree.js`, a 30 KB JavaScript module.
+4. The TypeScript UI calls `insert(42)`, gets the steps back and animates them. Every node
+   has a stable id, so it can glide to its new position instead of jumping.
+
 ## Project structure
 
 ```
 src/main/java/com/practice/
-├── Tree.java          interface: add, remove, contains
-├── BTree.java         the B-tree: insert with splits, delete with borrow/merge, invariant checks
-├── TreePrinter.java   draws the tree in the console
-└── Main.java          demo
+├── Tree.java            interface: add, remove, contains
+├── BTree.java           the B-tree: insert with splits, delete with borrow/merge, invariant checks
+├── BTreeListener.java   receives each step of an operation
+├── StepType.java        the kinds of steps (VISIT, SPLIT, BORROW_FROM_LEFT, MERGE, ...)
+├── NodeView.java        read-only view of a node, for drawing
+├── TreePrinter.java     draws the tree in the console
+└── Main.java            console demo
 src/test/java/com/practice/
-└── BTreeTest.java     unit tests + randomized tests against java.util.TreeSet
+├── BTreeTest.java           unit tests + randomized tests against java.util.TreeSet
+└── BTreeListenerTest.java   the steps reported for each kind of operation
+web/
+├── src/main/java/.../web/   BTreeWeb (the JavaScript API) and StepRecorder (steps -> JSON)
+└── ui/                      TypeScript visualizer: layout, SVG renderer, controls
+.github/workflows/pages.yml  builds, tests and deploys the visualizer to GitHub Pages
 ```
 
 ## Running
 
-Requires **JDK 17 or newer** (developed on JDK 25). The Gradle wrapper is included.
+Requires **JDK 17 or newer** (developed on JDK 25). The Gradle wrapper is included, and Gradle
+downloads Node.js for the TypeScript build by itself, so nothing else needs to be installed.
 
 ```bash
-./gradlew test                             # run the tests
-./gradlew build                            # compile + test
+./gradlew test                     # run the tests
+./gradlew build                    # compile, test and build the visualizer
+./gradlew :web:assembleSite        # build only the visualizer into web/build/site
 ```
 
-To run the demo, open the project in IntelliJ IDEA and run `Main`.
+To open the visualizer locally, serve `web/build/site` with any static server, for example
+the one that comes with the JDK:
+
+```bash
+jwebserver -d "$(pwd)/web/build/site" -p 8000     # then open http://localhost:8000
+```
+
+To run the console demo, open the project in IntelliJ IDEA and run `Main`.
 
 ## Tests
 
@@ -153,14 +207,18 @@ inserts and deletes for several values of `t`, compares the result with `java.ut
 and checks **every** B-tree rule after every single operation (key counts, ordering,
 child ranges, leaf depth, size).
 
+`BTreeListenerTest` checks the exact steps reported for splits, borrows, merges, root changes
+and searches, which are the steps the visualizer animates.
+
 ## Branches
 
 | Branch | Contents |
 |---|---|
+| `visualizer` | Everything on `main` plus the interactive web visualizer, published to GitHub Pages |
 | `main` | Clean implementation, tests, this README |
 | `commented` | The same algorithm with step-by-step comments explaining every case, for learning |
 
 ## Roadmap
 
-- [ ] Interactive web visualizer showing each step of insert (splits) and delete (borrow, merge)
+- [x] Interactive web visualizer showing each step of insert (splits) and delete (borrow, merge)
 - [ ] B+ tree variant with linked leaves and range queries

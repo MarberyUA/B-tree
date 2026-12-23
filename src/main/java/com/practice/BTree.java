@@ -20,6 +20,8 @@ public class BTree implements Tree<Integer> {
     private final int t;
     private Node root;
     private int size;
+    private int nextNodeId;
+    private BTreeListener listener = BTreeListener.NONE;
 
     public BTree() {
         this(DEFAULT_DEGREE);
@@ -30,7 +32,17 @@ public class BTree implements Tree<Integer> {
             throw new IllegalArgumentException("Minimum degree must be at least 2, got " + t);
         }
         this.t = t;
-        this.root = new Node(t, true);
+        this.root = newNode(true);
+    }
+
+    /** Reports every step of later operations to {@code listener} (null turns reporting off). */
+    public void setListener(BTreeListener listener) {
+        this.listener = listener == null ? BTreeListener.NONE : listener;
+    }
+
+    /** Read-only view of the root, for drawing the tree. */
+    public NodeView root() {
+        return root;
     }
 
     @Override
@@ -40,11 +52,14 @@ public class BTree implements Tree<Integer> {
         }
         Node current = root;
         while (true) {
+            listener.onStep(StepType.VISIT, value, current.id);
             int i = current.indexOf(value);
             if (current.hasKeyAt(i, value)) {
+                listener.onStep(StepType.FOUND, value, current.id);
                 return true;
             }
             if (current.leaf) {
+                listener.onStep(StepType.NOT_FOUND, value);
                 return false;
             }
             current = current.children[i];
@@ -56,14 +71,17 @@ public class BTree implements Tree<Integer> {
         if (value == null) {
             throw new IllegalArgumentException("null keys are not allowed");
         }
-        if (contains(value)) {
+        Node existing = findNode(value);
+        if (existing != null) {
+            listener.onStep(StepType.DUPLICATE, value, existing.id);
             return;
         }
         if (isFull(root)) {
-            Node newRoot = new Node(t, false);
+            Node newRoot = newNode(false);
             newRoot.children[0] = root;
-            splitChild(newRoot, 0);
             root = newRoot;
+            listener.onStep(StepType.NEW_ROOT, value, newRoot.id);
+            splitChild(newRoot, 0);
         }
         insertNonFull(root, value);
         size++;
@@ -71,12 +89,17 @@ public class BTree implements Tree<Integer> {
 
     @Override
     public void remove(Integer value) {
-        if (!contains(value)) {
+        if (value == null) {
+            return;
+        }
+        if (findNode(value) == null) {
+            listener.onStep(StepType.NOT_FOUND, value);
             return;
         }
         remove(root, value);
         if (root.size == 0 && !root.leaf) {
             root = root.children[0];
+            listener.onStep(StepType.ROOT_COLLAPSE, value, root.id);
         }
         size--;
     }
@@ -113,6 +136,7 @@ public class BTree implements Tree<Integer> {
     private void insertNonFull(Node node, int value) {
         Node current = node;
         while (!current.leaf) {
+            listener.onStep(StepType.VISIT, value, current.id);
             int i = current.indexOf(value);
             if (isFull(current.children[i])) {
                 splitChild(current, i);
@@ -122,13 +146,15 @@ public class BTree implements Tree<Integer> {
             }
             current = current.children[i];
         }
+        listener.onStep(StepType.VISIT, value, current.id);
         current.insertSorted(value);
+        listener.onStep(StepType.INSERT, value, current.id);
     }
 
     /** Splits the full child {@code parent.children[i]} and moves its median up into {@code parent}. */
     private void splitChild(Node parent, int i) {
         Node left = parent.children[i];
-        Node right = new Node(t, left.leaf);
+        Node right = newNode(left.leaf);
         int median = left.keys[t - 1];
 
         System.arraycopy(left.keys, t, right.keys, 0, t - 1);
@@ -140,16 +166,19 @@ public class BTree implements Tree<Integer> {
         right.size = t - 1;
 
         parent.insertKeyWithRightChild(i, median, right);
+        listener.onStep(StepType.SPLIT, median, left.id, right.id, parent.id);
     }
 
     // ---------------------------------------------------------------- delete
 
     private void remove(Node node, int value) {
+        listener.onStep(StepType.VISIT, value, node.id);
         int i = node.indexOf(value);
 
         if (node.hasKeyAt(i, value)) {
             if (node.leaf) {
                 node.removeKeyAt(i);
+                listener.onStep(StepType.REMOVE, value, node.id);
             } else {
                 removeFromInternal(node, i, value);
             }
@@ -169,10 +198,12 @@ public class BTree implements Tree<Integer> {
         if (!isMinimal(left)) {
             int predecessor = maxKey(left);
             node.keys[i] = predecessor;
+            listener.onStep(StepType.REPLACE_WITH_PREDECESSOR, predecessor, node.id, left.id);
             remove(left, predecessor);
         } else if (!isMinimal(right)) {
             int successor = minKey(right);
             node.keys[i] = successor;
+            listener.onStep(StepType.REPLACE_WITH_SUCCESSOR, successor, node.id, right.id);
             remove(right, successor);
         } else {
             merge(node, i);
@@ -216,8 +247,10 @@ public class BTree implements Tree<Integer> {
         }
         child.size++;
 
-        parent.keys[i - 1] = sibling.keys[sibling.size - 1];
+        int movedUp = sibling.keys[sibling.size - 1];
+        parent.keys[i - 1] = movedUp;
         sibling.size--;
+        listener.onStep(StepType.BORROW_FROM_LEFT, movedUp, parent.id, child.id, sibling.id);
     }
 
     private void borrowFromRight(Node parent, int i) {
@@ -230,16 +263,19 @@ public class BTree implements Tree<Integer> {
         }
         child.size++;
 
-        parent.keys[i] = sibling.keys[0];
+        int movedUp = sibling.keys[0];
+        parent.keys[i] = movedUp;
         sibling.shiftLeft();
+        listener.onStep(StepType.BORROW_FROM_RIGHT, movedUp, parent.id, child.id, sibling.id);
     }
 
     /** Merges {@code children[i]}, the separator {@code keys[i]} and {@code children[i + 1]} into {@code children[i]}. */
     private void merge(Node parent, int i) {
         Node left = parent.children[i];
         Node right = parent.children[i + 1];
+        int separator = parent.keys[i];
 
-        left.keys[left.size] = parent.keys[i];
+        left.keys[left.size] = separator;
         System.arraycopy(right.keys, 0, left.keys, left.size + 1, right.size);
         if (!left.leaf) {
             System.arraycopy(right.children, 0, left.children, left.size + 1, right.size + 1);
@@ -247,6 +283,7 @@ public class BTree implements Tree<Integer> {
         left.size += 1 + right.size;
 
         parent.removeKeyWithRightChild(i);
+        listener.onStep(StepType.MERGE, separator, parent.id, left.id);
     }
 
     private static int maxKey(Node node) {
@@ -263,6 +300,25 @@ public class BTree implements Tree<Integer> {
             current = current.children[0];
         }
         return current.keys[0];
+    }
+
+    private Node newNode(boolean leaf) {
+        return new Node(nextNodeId++, t, leaf);
+    }
+
+    /** Search without reporting steps. */
+    private Node findNode(int value) {
+        Node current = root;
+        while (true) {
+            int i = current.indexOf(value);
+            if (current.hasKeyAt(i, value)) {
+                return current;
+            }
+            if (current.leaf) {
+                return null;
+            }
+            current = current.children[i];
+        }
     }
 
     private boolean isFull(Node node) {
@@ -347,16 +403,38 @@ public class BTree implements Tree<Integer> {
 
     // ---------------------------------------------------------------- node
 
-    static final class Node {
+    static final class Node implements NodeView {
+        final int id;
         final int[] keys;
         final Node[] children;
         final boolean leaf;
         int size;
 
-        Node(int t, boolean leaf) {
+        Node(int id, int t, boolean leaf) {
+            this.id = id;
             this.keys = new int[2 * t - 1];
             this.children = new Node[2 * t];
             this.leaf = leaf;
+        }
+
+        @Override
+        public int id() {
+            return id;
+        }
+
+        @Override
+        public int[] keys() {
+            return Arrays.copyOf(keys, size);
+        }
+
+        @Override
+        public List<NodeView> children() {
+            return leaf ? List.of() : List.of(Arrays.copyOf(children, size + 1));
+        }
+
+        @Override
+        public boolean isLeaf() {
+            return leaf;
         }
 
         /** Index of the first key {@code >= value}, or {@code size} if every key is smaller. */

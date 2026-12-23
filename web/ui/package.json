@@ -1,0 +1,11 @@
+{
+  "name": "btree-visualizer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2"
+  }
+}
